@@ -73,27 +73,28 @@ class PartSpec:
 
 SEVEN_SEGMENT_LEGS = (
     ("D1", 0, 0), ("A", 1, 0), ("F", 2, 0), ("D2", 3, 0), ("D3", 4, 0), ("B", 5, 0),
-    ("E", 0, 7), ("D", 1, 7), ("DP", 2, 7), ("C", 3, 7), ("G", 4, 7), ("D4", 5, 7),
-)
+    ("E", 0, 3), ("D", 1, 3), ("DP", 2, 3), ("C", 3, 3), ("G", 4, 3), ("D4", 5, 3),
+)  # The pin rows sit 0.3" apart, so the display straddles the breadboard's centre gap.
 SEGMENT_ORDER = ("A", "B", "C", "D", "E", "F", "G", "DP")
 DIGIT_ORDER = ("D1", "D2", "D3", "D4")
 
 PART_SPECS = {
     "resistor": PartSpec("Resistor", (("1", 0, 0), ("2", 4, 0)), {"ohms": 220}),
     "led": PartSpec("LED", (("anode +", 0, 0), ("cathode −", 1, 0)), {"color": "red"}),
-    "rgb_led": PartSpec("RGB LED (common cathode)",
-                        (("red", 0, 0), ("cathode −", 1, 0), ("green", 2, 0), ("blue", 3, 0))),
+    "rgb_led": PartSpec("RGB LED", (("red", 0, 0), ("common", 1, 0), ("green", 2, 0), ("blue", 3, 0)),
+                        {"common": "anode"}),
     "button": PartSpec("Push button", (("1a", 0, 0), ("2a", 2, 0), ("1b", 0, 3), ("2b", 2, 3))),
     "buzzer": PartSpec("Active buzzer", (("+", 0, 0), ("−", 3, 0))),
     "passive_buzzer": PartSpec("Passive buzzer", (("+", 0, 0), ("−", 3, 0))),
     "seven_segment": PartSpec("4-digit 7-segment display", SEVEN_SEGMENT_LEGS, {"common": "cathode"}),
     "pir": PartSpec("PIR motion sensor", (("VCC", 0, 0), ("OUT", 1, 0), ("GND", 2, 0))),
-    "dht11": PartSpec("DHT11 sensor", (("VCC", 0, 0), ("DATA", 1, 0), ("GND", 2, 0)),
+    # Keyes-style modules as used in class: S, +, − with the pull-up resistor on the board.
+    "dht11": PartSpec("DHT11 sensor", (("DATA", 0, 0), ("VCC", 1, 0), ("GND", 2, 0)),
                       {"temperature": 24.0, "humidity": 50}),
     "ultrasonic": PartSpec("HC-SR04 ultrasonic sensor",
                            (("VCC", 0, 0), ("TRIG", 1, 0), ("ECHO", 2, 0), ("GND", 3, 0)),
                            {"distance": 50.0, "no_echo": False}),
-    "ir": PartSpec("IR receiver", (("OUT", 0, 0), ("GND", 1, 0), ("VCC", 2, 0))),
+    "ir": PartSpec("IR receiver", (("OUT", 0, 0), ("VCC", 1, 0), ("GND", 2, 0))),
     "lcd": PartSpec("LCD1602 (I²C)", (("GND", 0, 0), ("VCC", 0, 1), ("SDA", 0, 2), ("SCL", 0, 3)),
                     {"address": 0x27}),
     "mpu6050": PartSpec("MPU6050 (GY-521)",
@@ -104,7 +105,7 @@ PART_SPECS = {
 # Supply legs, minimum supply voltage and idle supply current (as a resistance) of powered modules.
 MODULES = {
     "pir": (0, 2, 3.0, 20_000.0), "lcd": (1, 0, 3.0, 1_000.0), "mpu6050": (0, 1, 3.0, 10_000.0),
-    "dht11": (0, 2, 3.0, 20_000.0), "ultrasonic": (0, 3, 4.5, 2_000.0), "ir": (2, 1, 2.7, 20_000.0),
+    "dht11": (1, 2, 3.0, 20_000.0), "ultrasonic": (0, 3, 4.5, 2_000.0), "ir": (1, 2, 2.7, 20_000.0),
 }
 I2C_LEGS = {"lcd": (2, 3), "mpu6050": (3, 2)}  # SDA, SCL
 
@@ -439,8 +440,10 @@ class Circuit:
                 vf = LED_COLORS.get(part.props["color"], LED_COLORS["red"])[1]
                 diodes.append(((part.id, 0), leg(part, 0), leg(part, 1), vf, LED_SERIES_OHMS))
             elif kind == "rgb_led":
+                anode = part.props.get("common") == "anode"
                 for channel, (_, vf, index) in enumerate(RGB_CHANNELS):
-                    diodes.append(((part.id, channel), leg(part, index), leg(part, 1), vf, LED_SERIES_OHMS))
+                    a, b = (leg(part, 1), leg(part, index)) if anode else (leg(part, index), leg(part, 1))
+                    diodes.append(((part.id, channel), a, b, vf, LED_SERIES_OHMS))
             elif kind in ("buzzer", "passive_buzzer"):
                 vf, ohms = (0.5, 250.0) if kind == "buzzer" else (0.1, 200.0)
                 diodes.append(((part.id, "buzzer"), leg(part, 0), leg(part, 1), vf, ohms))
@@ -449,10 +452,8 @@ class Circuit:
                 vcc, gnd, _, load = MODULES[kind]
                 resistors.append((leg(part, vcc), leg(part, gnd), load))
                 modules.append(part)
-            if kind == "dht11":
-                resistors.append((leg(part, 0), leg(part, 1), 10_000.0))
-            elif kind == "ir":
-                resistors.append((leg(part, 2), leg(part, 0), 10_000.0))
+            if kind in ("dht11", "ir"):  # on-board 10 kΩ pull-up from VCC to the signal pin
+                resistors.append((leg(part, 1), leg(part, 0), 10_000.0))
             elif kind == "mpu6050":
                 resistors.append((leg(part, 6), leg(part, 1), 4_700.0))
             if kind == "pir":
@@ -596,6 +597,13 @@ class Circuit:
                 if connected < 12:
                     warnings.append(Warning_("info", f"{name}: {connected} of 12 pins reach a GPIO. "
                                                      "Connect every segment and digit pin."))
+                else:
+                    direct = [label for label in SEGMENT_ORDER
+                              if solution.net(leg(label)) == solution.net(f"pin:{solution.gpio_for(leg(label))}")]
+                    if direct:
+                        warnings.append(Warning_("warning", f"{name}: segment {', '.join(direct)} "
+                                                            f"{'is' if len(direct) == 1 else 'are'} wired straight to "
+                                                            "a GPIO. Put a 100 Ω resistor in each segment line."))
         return warnings
 
     def describe(self, part):
@@ -686,23 +694,23 @@ def example_circuit():
     red, black = "#e0483e", "#2b2b2b"
     circuit.add_wire("pin:1", hole_terminal(1, 0), red)
     circuit.add_wire("pin:6", hole_terminal(2, 1), black)
-    # Motion light on GPIO18 (pin 12).
+    # Motion light on GPIO18 (pin 12): GPIO → LED anode, cathode → 220 Ω → GND.
     circuit.add_wire("pin:12", hole_terminal(4, 3), "#f2c94c")
-    circuit.add_part("resistor", 4, 5, props={"ohms": 220})
-    circuit.add_part("led", 8, 6, props={"color": "red"})
+    circuit.add_part("resistor", 5, 7, props={"ohms": 220})
+    circuit.add_part("led", 4, 6, props={"color": "red"})
     circuit.add_wire(hole_terminal(9, 3), hole_terminal(9, 1), black)
     # Manual light on GPIO23 (pin 16).
     circuit.add_wire("pin:16", hole_terminal(14, 3), "#56ccf2")
-    circuit.add_part("resistor", 14, 5, props={"ohms": 220})
-    circuit.add_part("led", 18, 6, props={"color": "green"})
+    circuit.add_part("resistor", 15, 7, props={"ohms": 220})
+    circuit.add_part("led", 14, 6, props={"color": "green"})
     circuit.add_wire(hole_terminal(19, 3), hole_terminal(19, 1), black)
     # Push button on GPIO24 (pin 18) to ground.
     circuit.add_part("button", 26, 7)
     circuit.add_wire("pin:18", hole_terminal(26, 3), "#bb6bd9")
     circuit.add_wire(hole_terminal(28, 3), hole_terminal(28, 1), black)
-    # PIR sensor on GPIO17 (pin 11).
+    # PIR sensor (VCC, OUT, GND) on 5 V with its output on GPIO17 (pin 11).
     circuit.add_part("pir", 34, 6)
-    circuit.add_wire(hole_terminal(34, 3), hole_terminal(34, 0), red)
+    circuit.add_wire("pin:2", hole_terminal(34, 3), red)
     circuit.add_wire(hole_terminal(36, 3), hole_terminal(37, 1), black)
     circuit.add_wire("pin:11", hole_terminal(35, 3), "#6fcf97")
     return circuit

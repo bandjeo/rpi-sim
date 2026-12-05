@@ -247,10 +247,10 @@ class PartItem(QGraphicsObject):
         if part.kind == "seven_segment":
             self.display = SevenSegmentDisplay()
             self.display.setMinimumHeight(0)
-            self.display.setFixedSize(int(17 * G), int(5.6 * G))
+            self.display.setFixedSize(int(8 * G), int(2.4 * G))
             proxy = QGraphicsProxyWidget(self)
             proxy.setWidget(self.display)
-            proxy.setPos(-6 * G, 0.7 * G)
+            proxy.setPos(-1.5 * G, 0.3 * G)
             proxy.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
             proxy.setZValue(1)
         self.sync_from_model()
@@ -267,17 +267,21 @@ class PartItem(QGraphicsObject):
         lines = {
             "resistor": lambda: f"{format_ohms(props['ohms'])} resistor",
             "led": lambda: f"{props['color'].capitalize()} LED · long leg (+) on the left",
-            "rgb_led": lambda: "RGB LED · legs: red, common cathode (−), green, blue",
+            "rgb_led": lambda: (f"RGB LED (common {props['common']}) · legs: red, common "
+                                f"({'+' if props['common'] == 'anode' else '−'}, longest), green, blue"
+                                + ("\nCommon anode: a colour lights when its GPIO is LOW"
+                                   if props["common"] == "anode" else "")),
             "button": lambda: "Push button · click and hold the cap to press it",
             "buzzer": lambda: "Active buzzer · sounds on a steady HIGH · + leg on the left",
             "passive_buzzer": lambda: "Passive buzzer · needs a PWM signal to sound · + leg on the left",
             "seven_segment": lambda: (f"4-digit 7-segment display (common {props['common']}) · top legs: D1 A F D2 D3 B"
-                                      " · bottom legs: E D DP C G D4"),
-            "dht11": lambda: (f"DHT11 · {props['temperature']:g} °C, {props['humidity']} % · legs: VCC, DATA, GND"
+                                      " · bottom legs: E D DP C G D4\nPut a 100 Ω resistor in each segment line;"
+                                      " the digit pins go straight to GPIOs"),
+            "dht11": lambda: (f"DHT11 module · {props['temperature']:g} °C, {props['humidity']} % · legs: S (data), +, −"
                               "\nSelect it to change the readings"),
             "ultrasonic": lambda: (f"HC-SR04 · {props['distance']:g} cm · legs: VCC, TRIG, ECHO, GND · needs 5 V"
                                    "\nSelect it to change the distance"),
-            "ir": lambda: "IR receiver · legs: OUT, GND, VCC\nSelect it to use the remote",
+            "ir": lambda: "IR receiver module · legs: S (out), +, −\nSelect it to use the remote",
             "mpu6050": lambda: "MPU6050 (GY-521) · I²C 0x68, or 0x69 with AD0 high\nSelect it to change the motion",
             "pir": lambda: "PIR motion sensor · click the dome to trigger motion · legs: VCC, OUT, GND",
             "lcd": lambda: f"LCD1602 with I²C backpack at 0x{props['address']:02X} · pins: GND, VCC, SDA, SCL",
@@ -294,7 +298,7 @@ class PartItem(QGraphicsObject):
             "pir": QRectF(-1.4 * G, -4.6 * G, 4.8 * G, 4.1 * G),
             "lcd": QRectF(0.7 * G, -1.3 * G, 23.8 * G, 7.0 * G),
             "passive_buzzer": QRectF(-0.1 * G, -1.6 * G, 3.2 * G, 3.2 * G),
-            "seven_segment": QRectF(-6.5 * G, -0.6 * G, 18 * G, 8.2 * G),
+            "seven_segment": QRectF(-2.0 * G, -0.6 * G, 10 * G, 4.2 * G),
             "dht11": QRectF(-0.9 * G, -5.2 * G, 3.8 * G, 4.7 * G),
             "ultrasonic": QRectF(-6.9 * G, -8.4 * G, 17.8 * G, 7.9 * G),
             "ir": QRectF(-0.6 * G, -2.4 * G, 3.2 * G, 2.0 * G),
@@ -399,7 +403,7 @@ class PartItem(QGraphicsObject):
                 action = addresses.addAction(f"0x{address:02X}", lambda a=address: self._set_prop("address", a))
                 action.setCheckable(True)
                 action.setChecked(part.props["address"] == address)
-        elif part.kind == "seven_segment":
+        elif part.kind in ("seven_segment", "rgb_led"):
             common = menu.addMenu("Type")
             for value in ("cathode", "anode"):
                 action = common.addAction(f"Common {value}", lambda value=value: self._set_prop("common", value))
@@ -574,7 +578,7 @@ class PartItem(QGraphicsObject):
         for index, name in enumerate(("D1", "A", "F", "D2", "D3", "B")):
             self._label(painter, QRectF(index * G - 8, -0.55 * G, 16, 7), name, "#9aa3ad", 6)
         for index, name in enumerate(("E", "D", "DP", "C", "G", "D4")):
-            self._label(painter, QRectF(index * G - 8, 6.35 * G, 16, 7), name, "#9aa3ad", 6)
+            self._label(painter, QRectF(index * G - 8, 3 * G + 2.6, 16, 7), name, "#9aa3ad", 6)
 
     def _paint_dht11(self, painter):
         body = self.body_rect()
@@ -589,7 +593,7 @@ class PartItem(QGraphicsObject):
         props = self.part.props
         self._label(painter, QRectF(body.left(), body.bottom() - 12, body.width(), 8),
                     f"{props['temperature']:g}°C {props['humidity']}%", "#ffffff", 7, True)
-        self._leg_labels(painter, -0.5 * G, ("+", "S", "−"))
+        self._leg_labels(painter, -0.5 * G, ("S", "+", "−"))
 
     def _paint_ultrasonic(self, painter):
         body = self.body_rect()
@@ -622,7 +626,7 @@ class PartItem(QGraphicsObject):
         painter.drawEllipse(center, 0.85 * G, 0.85 * G)
         painter.setBrush(QColor(255, 255, 255, 40))
         painter.drawEllipse(center + QPointF(-4, -4), 3, 3)
-        self._leg_labels(painter, -0.95 * G, ("OUT", "GND", "VCC"), "#c7ccd3")
+        self._leg_labels(painter, -0.95 * G, ("S", "+", "−"), "#c7ccd3")
 
     def _paint_mpu6050(self, painter):
         body = self.body_rect()

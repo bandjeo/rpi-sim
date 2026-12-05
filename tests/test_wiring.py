@@ -3,7 +3,7 @@ import unittest
 
 from rpi_sim.wiring.board import WiredBoard
 from rpi_sim.wiring.circuit import Circuit, Drive, example_circuit, hole_terminal
-from rpi_sim.wiring.examples import EXAMPLES, passive_buzzer, ultrasonic
+from rpi_sim.wiring.examples import EXAMPLES, four_digit, passive_buzzer, rgb_led, ultrasonic
 from rpi_sim_client import gpio
 
 
@@ -135,7 +135,7 @@ class ExampleTests(unittest.TestCase):
                 for wire in circuit.wires.values():
                     self.assertTrue(circuit.valid_terminal(wire.a) and circuit.valid_terminal(wire.b), wire)
                 for part in circuit.parts.values():
-                    if part.kind != "lcd":
+                    if part.kind not in ("lcd", "mpu6050"):  # wired straight to the header
                         self.assertTrue(all(circuit.leg_hole(part, i) for i in range(len(part.spec.legs))), part)
                 board = WiredBoard(circuit, lambda: None, lambda *_: None)
                 board.refresh()
@@ -149,6 +149,22 @@ class ExampleTests(unittest.TestCase):
         self.assertEqual(display.segment_pins, (11, 4, 23, 8, 7, 10, 18, 25))
         self.assertEqual(display.digit_pins, (22, 27, 17, 24))
         self.assertTrue(display.digit_active_low)
+
+    def test_seven_segment_needs_segment_resistors(self):
+        circuit = four_digit()
+        self.assertEqual(sum(part.kind == "resistor" for part in circuit.parts.values()), 8)
+        resistor = next(part for part in circuit.parts.values() if part.kind == "resistor")
+        circuit.add_wire(circuit.leg_terminal(resistor, 0), circuit.leg_terminal(resistor, 1))
+        solution = circuit.solve({})
+        self.assertIn("100 Ω resistor", " ".join(warning.text for warning in solution.warnings))
+
+    def test_common_anode_rgb_lights_on_low(self):
+        circuit = rgb_led()
+        part = next(part for part in circuit.parts.values() if part.kind == "rgb_led")
+        lit = circuit.solve({32: Drive("out", 0), 33: Drive("out", 1), 35: Drive("out", 1)})
+        self.assertGreater(lit.diode_amps[(part.id, 0)], 0.003)
+        self.assertEqual(lit.diode_amps[(part.id, 1)], 0.0)
+        self.assertEqual(lit.warnings, [])
 
     def test_passive_buzzer_needs_pwm(self):
         board = WiredBoard(passive_buzzer(), lambda: None, lambda *_: None)
@@ -188,7 +204,7 @@ class ExampleTests(unittest.TestCase):
         circuit = ultrasonic()
         for part_id in [key for key, part in circuit.parts.items() if part.kind == "resistor"]:
             circuit.remove_part(part_id)
-        circuit.add_wire("pin:11", hole_terminal(12, 3))
+        circuit.add_wire("pin:11", hole_terminal(6, 4))
         board = WiredBoard(circuit, lambda: None, lambda *_: None)
         board.refresh()
         self.assertIn("voltage divider", board.state.warnings[0].text)

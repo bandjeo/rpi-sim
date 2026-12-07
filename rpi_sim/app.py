@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QIODevice, QSaveFile, QSettings, QTimer, Qt
+from PySide6.QtCore import QIODevice, QProcess, QSaveFile, QSettings, QTimer, Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -91,6 +91,12 @@ class SimulatorWindow(QMainWindow):
         self.connection_label = QLabel()
         self.connection_label.setObjectName("muted")
         header.addWidget(self.connection_label)
+        wiring_button = QPushButton("Wiring Lab")
+        wiring_button.setToolTip("Open the breadboard mode in a separate window")
+        wiring_button.clicked.connect(
+            lambda: QProcess.startDetached(sys.executable, ["-m", "rpi_sim.wiring"], str(PROJECT))
+        )
+        header.addWidget(wiring_button)
         self.demo_button = QPushButton("Load demo")
         self.demo_button.clicked.connect(self._load_demo)
         header.addWidget(self.demo_button)

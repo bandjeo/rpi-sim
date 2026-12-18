@@ -5,6 +5,7 @@ import io
 import itertools
 import os
 import queue
+import signal
 import socket
 import threading
 from contextlib import suppress
@@ -152,7 +153,10 @@ class Bridge:
         elif kind == "pulses":
             self.pulses.deliver(message["pin"], message["pulses"], message["delay"])
         elif kind == "stop" and self.console is not None:
-            _thread.interrupt_main()
+            if os.name == "posix":
+                os.kill(os.getpid(), signal.SIGINT)
+            else:
+                _thread.interrupt_main()
             self.console.lines.put(None)
 
 

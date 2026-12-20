@@ -95,6 +95,9 @@ PART_SPECS = {
                            (("VCC", 0, 0), ("TRIG", 1, 0), ("ECHO", 2, 0), ("GND", 3, 0)),
                            {"distance": 50.0, "no_echo": False}),
     "ir": PartSpec("IR receiver", (("OUT", 0, 0), ("VCC", 1, 0), ("GND", 2, 0))),
+    # A membrane keypad's ribbon: R1–R4, then C1–C4. A pressed key joins its row and column lines.
+    "keypad": PartSpec("4×4 membrane keypad", tuple((name, index, 0) for index, name in
+                                                    enumerate(("R1", "R2", "R3", "R4", "C1", "C2", "C3", "C4")))),
     "lcd": PartSpec("LCD1602 (I²C)", (("GND", 0, 0), ("VCC", 0, 1), ("SDA", 0, 2), ("SCL", 0, 3)),
                     {"address": 0x27}),
     "mpu6050": PartSpec("MPU6050 (GY-521)",
@@ -125,6 +128,7 @@ class Part:
     # Runtime state, not saved.
     pressed: bool = False
     active: bool = False
+    keys: set = field(default_factory=set)  # (row, column) of each keypad key held down
 
     def __post_init__(self):
         if self.kind not in PART_SPECS:
@@ -401,6 +405,9 @@ class Circuit:
                 nets.union(f"leg:{part.id}:1", f"leg:{part.id}:3")
                 if part.pressed:
                     nets.union(f"leg:{part.id}:0", f"leg:{part.id}:1")
+            elif part.kind == "keypad":
+                for row, column in part.keys:
+                    nets.union(f"leg:{part.id}:{row}", f"leg:{part.id}:{4 + column}")
         return nets
 
     # Solving

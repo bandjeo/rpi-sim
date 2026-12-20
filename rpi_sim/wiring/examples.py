@@ -141,6 +141,15 @@ def infrared():
     return circuit
 
 
+def keypad(x=20):
+    """4×4 keypad in row a: R1–R4 to GPIO25, 8, 7, 1 and C1–C4 to GPIO12, 16, 20, 21."""
+    circuit = Circuit()
+    circuit.add_part("keypad", x, 3)
+    for column, physical in enumerate((22, 24, 26, 28, 32, 36, 38, 40)):
+        circuit.add_wire(f"pin:{physical}", hole(x + column, 5), YELLOW if column < 4 else BLUE)
+    return circuit
+
+
 EXAMPLES = (
     ("Motion lights", "examples/motion_lights.py", example_circuit),
     ("LED", "examples/led.py", led),
@@ -154,4 +163,5 @@ EXAMPLES = (
     ("DHT11", "examples/dht/DHT11.py", dht11),
     ("Ultrasonic distance", "examples/uds.py", ultrasonic),
     ("Infrared remote", "examples/ir_receiver.py", infrared),
+    ("4×4 keypad", "examples/keypad.py", keypad),
 )

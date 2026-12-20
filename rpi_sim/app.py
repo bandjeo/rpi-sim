@@ -229,6 +229,7 @@ class SimulatorWindow(QMainWindow):
             card.motion_changed.connect(self.board.set_motion)
             card.sensor_changed.connect(self._configure_sensor)
             card.remote_pressed.connect(self.board.press_remote)
+            card.key_pressed.connect(self.board.press_key)
             card.refresh(self.board)
             card.menu_button.setEnabled(not self.session.busy)
             key = component.id if component.pin is None else component.pin

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "components": [
+    {
+      "id": "keypad",
+      "kind": "keypad",
+      "name": "Keypad",
+      "active_low": false,
+      "row_pins": [
+        25,
+        8,
+        7,
+        1
+      ],
+      "column_pins": [
+        12,
+        16,
+        20,
+        21
+      ]
+    }
+  ]
+}

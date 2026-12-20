@@ -1,7 +1,7 @@
 """Controls for configuring and interacting with virtual components."""
 
 from PySide6.QtCore import QPointF, QRectF, QTimer, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF, QRadialGradient
+from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 from rpi_sim_client.gpio import BCM_TO_BOARD
 
 from .board import COMPONENT_NAMES, GPIO_DEVICES, I2C_ADDRESSES, I2C_DEFAULTS
-from .gpio_devices import DIGIT_PINS, SEGMENT_PINS
+from .gpio_devices import DIGIT_PINS, KEYPAD_COLUMN_PINS, KEYPAD_KEYS, KEYPAD_ROW_PINS, SEGMENT_PINS
 
 
 class ComponentDialog(QDialog):
@@ -44,8 +44,21 @@ class ComponentDialog(QDialog):
             picker.setAccessibleName(f"{'Segment' if index < 8 else 'Digit'} {label}")
             grid.addWidget(caption, row, column * 2)
             grid.addWidget(picker, row, column * 2 + 1)
+        self.keypad_pins = QWidget()
+        grid = QGridLayout(self.keypad_pins)
+        grid.setContentsMargins(0, 0, 0, 0)
+        self.keypad_rows = [QComboBox() for _ in KEYPAD_ROW_PINS]
+        self.keypad_columns = [QComboBox() for _ in KEYPAD_COLUMN_PINS]
+        for index, picker in enumerate(self.keypad_rows + self.keypad_columns):
+            label = f"{'R' if index < 4 else 'C'}{index % 4 + 1}"
+            caption = QLabel(label)
+            caption.setBuddy(picker)
+            picker.setAccessibleName(f"{'Row' if index < 4 else 'Column'} {index % 4 + 1}")
+            grid.addWidget(caption, index % 4, index // 4 * 2)
+            grid.addWidget(picker, index % 4, index // 4 * 2 + 1)
         display_pickers = self.segments + self.digits
-        for picker in (self.pin, self.green_pin, self.blue_pin, self.echo_pin, *display_pickers):
+        keypad_pickers = self.keypad_rows + self.keypad_columns
+        for picker in (self.pin, self.green_pin, self.blue_pin, self.echo_pin, *display_pickers, *keypad_pickers):
             for pin in sorted(free_pins):
                 picker.addItem(f"GPIO {pin} · pin {BCM_TO_BOARD[pin]}", pin)
         self.green_pin.setCurrentIndex(min(1, len(free_pins) - 1))
@@ -54,6 +67,11 @@ class ComponentDialog(QDialog):
         preferred = (*SEGMENT_PINS, *DIGIT_PINS)
         alternatives = iter(sorted(set(free_pins) - set(preferred)))
         for picker, pin in zip(display_pickers, preferred):
+            pin = pin if pin in free_pins else next(alternatives, None)
+            picker.setCurrentIndex(picker.findData(pin))
+        preferred = (*KEYPAD_ROW_PINS, *KEYPAD_COLUMN_PINS)
+        alternatives = iter(sorted(set(free_pins) - set(preferred)))
+        for picker, pin in zip(keypad_pickers, preferred):
             pin = pin if pin in free_pins else next(alternatives, None)
             picker.setCurrentIndex(picker.findData(pin))
         self.active_low = QCheckBox("Light when the output is LOW")
@@ -71,6 +89,7 @@ class ComponentDialog(QDialog):
         form.addRow("Blue pin", self.blue_pin)
         form.addRow("Echo pin", self.echo_pin)
         form.addRow("Display pins", self.display_pins)
+        form.addRow("Keypad pins", self.keypad_pins)
         form.addRow("Polarity", self.active_low)
         form.addRow("Digit polarity", self.digit_active_low)
         form.addRow("I²C bus", self.bus)
@@ -93,6 +112,9 @@ class ComponentDialog(QDialog):
                 for picker, pin in zip(display_pickers, component.pins):
                     picker.setCurrentIndex(picker.findData(pin))
                 self.digit_active_low.setChecked(component.digit_active_low is not False)
+            elif component.kind == "keypad":
+                for picker, pin in zip(keypad_pickers, component.pins):
+                    picker.setCurrentIndex(picker.findData(pin))
             self.active_low.setChecked(component.active_low)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -104,7 +126,7 @@ class ComponentDialog(QDialog):
         self.kind.currentIndexChanged.connect(self._update_kind)
         self.bus.valueChanged.connect(self._update_addresses)
         self.address.currentIndexChanged.connect(self._validate_pins)
-        for picker in (self.pin, self.green_pin, self.blue_pin, self.echo_pin, *display_pickers):
+        for picker in (self.pin, self.green_pin, self.blue_pin, self.echo_pin, *display_pickers, *keypad_pickers):
             picker.currentIndexChanged.connect(self._validate_pins)
         self._update_kind()
         if component and component.kind in I2C_ADDRESSES:
@@ -115,14 +137,16 @@ class ComponentDialog(QDialog):
         self.name.setPlaceholderText(COMPONENT_NAMES[kind])
         rgb = kind == "rgb"
         display = kind == "seven_segment"
+        keypad = kind == "keypad"
         ultrasonic = kind == "ultrasonic"
         i2c = kind in I2C_ADDRESSES
         self.form.labelForField(self.pin).setText("Red pin" if rgb else ("Trigger pin" if ultrasonic else "GPIO pin"))
-        self.form.setRowVisible(self.pin, not i2c and not display)
+        self.form.setRowVisible(self.pin, not i2c and not display and not keypad)
         self.form.setRowVisible(self.green_pin, rgb)
         self.form.setRowVisible(self.blue_pin, rgb)
         self.form.setRowVisible(self.echo_pin, ultrasonic)
         self.form.setRowVisible(self.display_pins, display)
+        self.form.setRowVisible(self.keypad_pins, keypad)
         self.form.setRowVisible(self.active_low, kind in ("led", "rgb", "seven_segment"))
         self.form.setRowVisible(self.digit_active_low, display)
         self.form.setRowVisible(self.bus, i2c)
@@ -155,6 +179,10 @@ class ComponentDialog(QDialog):
             display = self._display_assignments()
             if None in display or len(set(display)) != 12:
                 error = "Choose twelve different GPIO pins for the display."
+        elif kind == "keypad":
+            keypad = self._keypad_assignments()
+            if None in keypad or len(set(keypad)) != 8:
+                error = "Choose eight different GPIO pins for the keypad."
         elif kind == "ultrasonic":
             echo = self.echo_pin.currentData()
             if echo is None or pins[0] is None or echo == pins[0]:
@@ -169,7 +197,8 @@ class ComponentDialog(QDialog):
         kind = self.kind.currentData()
         is_i2c = kind in I2C_ADDRESSES
         return (
-            kind, None if is_i2c or kind == "seven_segment" else self.pin.currentData(), self.name.text().strip(),
+            kind, None if is_i2c or kind in ("seven_segment", "keypad") else self.pin.currentData(),
+            self.name.text().strip(),
             kind in ("led", "rgb", "seven_segment") and self.active_low.isChecked(),
             self.green_pin.currentData() if kind == "rgb" else None,
             self.blue_pin.currentData() if kind == "rgb" else None,
@@ -179,6 +208,9 @@ class ComponentDialog(QDialog):
 
     def _display_assignments(self):
         return tuple(picker.currentData() for picker in self.segments + self.digits)
+
+    def _keypad_assignments(self):
+        return tuple(picker.currentData() for picker in self.keypad_rows + self.keypad_columns)
 
     def gpio_options(self):
         kind = self.kind.currentData()
@@ -190,6 +222,9 @@ class ComponentDialog(QDialog):
                 "segment_pins": pins[:8], "digit_pins": pins[8:],
                 "digit_active_low": self.digit_active_low.isChecked(),
             }
+        if kind == "keypad":
+            pins = self._keypad_assignments()
+            return {"row_pins": pins[:4], "column_pins": pins[4:]}
         return {}
 
 
@@ -353,6 +388,145 @@ class LCDDisplay(QWidget):
             painter.end()
 
 
+# A real 4×4 membrane keypad: a 69 × 77 mm panel and an 86 mm ribbon, connector included, with 2.54 mm pin pitch.
+KEYPAD_SIZE_MM = (69, 77)
+KEYPAD_RIBBON_MM = 86 - 3 * 2.54  # The connector and its pins take three pitches.
+
+
+def keypad_panel(pitch, ribbon):
+    """Key panel of a 4×4 membrane keypad whose eight ribbon pins end at x = 0…7 × pitch on y = 0."""
+    mm = pitch / 2.54
+    width, height = KEYPAD_SIZE_MM[0] * mm, KEYPAD_SIZE_MM[1] * mm
+    return QRectF(3.5 * pitch - width / 2, -3 * pitch - ribbon - height, width, height)
+
+
+def keypad_key_rect(panel, row, column):
+    mm = panel.width() / KEYPAD_SIZE_MM[0]
+    return QRectF(panel.left() + (7.25 + 14.5 * column) * mm, panel.top() + (11.4 + 14.5 * row) * mm, 11 * mm, 11 * mm)
+
+
+def paint_keypad(painter, pitch, ribbon, pressed=()):
+    panel = keypad_panel(pitch, ribbon)
+    mm = panel.width() / KEYPAD_SIZE_MM[0]
+    # A clear ribbon with eight traces, crimped into a black connector whose pins end on y = 0.
+    film = QRectF(-0.5 * pitch, panel.bottom() - 1.5 * mm, 8 * pitch, ribbon + 1.5 * mm)
+    painter.setPen(QPen(QColor("#c4c8ce"), 0.6))
+    painter.setBrush(QColor("#eef0f2"))
+    painter.drawRect(film)
+    painter.setPen(QPen(QColor("#d0d4da"), 0.28 * pitch))
+    for index in range(8):
+        painter.drawLine(QPointF(index * pitch, film.top()), QPointF(index * pitch, film.bottom()))
+    painter.setPen(QPen(QColor("#c9ced6"), 0.2 * pitch))
+    for index in range(8):
+        painter.drawLine(QPointF(index * pitch, -pitch), QPointF(index * pitch, 0))
+    painter.setPen(QPen(QColor("#000000"), 0.6))
+    painter.setBrush(QColor("#17181a"))
+    painter.drawRect(QRectF(-0.5 * pitch, -3 * pitch, 8 * pitch, 2.2 * pitch))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor("#2e3034"))
+    for index in range(8):
+        painter.drawRect(QRectF((index - 0.32) * pitch, -2.9 * pitch, 0.64 * pitch, 0.7 * pitch))
+    # The black panel with its printed white frame and the blue and red keys.
+    painter.setBrush(QColor("#121316"))
+    painter.drawRoundedRect(panel, 4 * mm, 4 * mm)
+    painter.setPen(QPen(QColor("#e8eaed"), 0.6 * mm))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawRoundedRect(panel.adjusted(2.5 * mm, 2.5 * mm, -2.5 * mm, -2.5 * mm), 2.5 * mm, 2.5 * mm)
+    font = QFont()
+    font.setPixelSize(max(1, round(6.2 * mm)))
+    painter.setFont(font)
+    for row, keys in enumerate(KEYPAD_KEYS):
+        for column, key in enumerate(keys):
+            down = (row, column) in pressed
+            color = QColor("#d62f2f" if key in "ABCD*#" else "#1f6fe0")
+            rect = keypad_key_rect(panel, row, column)
+            if down:
+                color = color.darker(145)
+                rect = rect.adjusted(0.5 * mm, 0.5 * mm, -0.5 * mm, -0.5 * mm)
+            gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+            gradient.setColorAt(0, color.lighter(120))
+            gradient.setColorAt(1, color)
+            painter.setPen(QPen(QColor(255, 255, 255, 150 if down else 200), 0.4 * mm))
+            painter.setBrush(QBrush(gradient))
+            painter.drawRoundedRect(rect, 1.4 * mm, 1.4 * mm)
+            painter.setPen(QColor("#ffffff"))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, key)
+
+
+class KeypadWidget(QWidget):
+    key_toggled = Signal(str, bool)
+    RIBBON = 5  # Pitches; the card shortens the ribbon to fit.
+
+    def __init__(self):
+        super().__init__()
+        self.pressed = set()
+        self.held = None
+        self.setMinimumSize(120, 176)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName("4×4 keypad")
+        self.setToolTip("Click and hold a key to press it, or type it on the keyboard")
+
+    def sizeHint(self):
+        return self.minimumSize() * 1.25
+
+    def _geometry(self):
+        width, height = KEYPAD_SIZE_MM[0], KEYPAD_SIZE_MM[1] + (self.RIBBON + 3) * 2.54
+        mm = min((self.width() - 4) / width, (self.height() - 4) / height)
+        pitch = 2.54 * mm
+        origin = QPointF(self.width() / 2 - 3.5 * pitch, (self.height() + height * mm) / 2)
+        return pitch, origin
+
+    def _set(self, key, active):
+        row = next(index for index, keys in enumerate(KEYPAD_KEYS) if key in keys)
+        position = (row, KEYPAD_KEYS[row].index(key))
+        if active:
+            self.pressed.add(position)
+        else:
+            self.pressed.discard(position)
+        self.update()
+        self.key_toggled.emit(key, active)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            pitch, origin = self._geometry()
+            painter.translate(origin)
+            paint_keypad(painter, pitch, self.RIBBON * pitch, self.pressed)
+        finally:
+            painter.end()
+
+    def mousePressEvent(self, event):
+        pitch, origin = self._geometry()
+        panel = keypad_panel(pitch, self.RIBBON * pitch)
+        point = event.position() - origin
+        self.held = next((KEYPAD_KEYS[row][column] for row in range(4) for column in range(4)
+                          if keypad_key_rect(panel, row, column).contains(point)), None)
+        if event.button() == Qt.MouseButton.LeftButton and self.held:
+            self._set(self.held, True)
+
+    def mouseReleaseEvent(self, _event):
+        if self.held:
+            self._set(self.held, False)
+            self.held = None
+
+    def keyPressEvent(self, event):
+        key = event.text().upper()
+        if key and key in "".join(KEYPAD_KEYS):
+            if not event.isAutoRepeat():
+                self._set(key, True)
+        else:
+            super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event):
+        key = event.text().upper()
+        if key and key in "".join(KEYPAD_KEYS):
+            if not event.isAutoRepeat():
+                self._set(key, False)
+        else:
+            super().keyReleaseEvent(event)
+
+
 class SevenSegmentDisplay(QWidget):
     # A–G, followed by the decimal point.
     SHAPES = tuple(QPolygonF([QPointF(x, y) for x, y in points]) for points in (
@@ -409,6 +583,7 @@ class ComponentCard(QFrame):
     motion_changed = Signal(str, tuple, tuple)
     sensor_changed = Signal(str, tuple)
     remote_pressed = Signal(str, str)
+    key_pressed = Signal(str, str, bool)
 
     def __init__(self, component, parent=None):
         super().__init__(parent)
@@ -495,6 +670,20 @@ class ComponentCard(QFrame):
             layout.addWidget(pins)
             layout.addStretch()
             return
+        if kind == "keypad":
+            pins = QLabel(
+                "R1–R4  " + " · ".join(map(str, component.row_pins))
+                + "\nC1–C4  " + " · ".join(map(str, component.column_pins))
+            )
+            pins.setObjectName("muted")
+            pins.setWordWrap(True)
+            pins.setToolTip("BCM GPIO assignments")
+            layout.addWidget(pins)
+            keypad = KeypadWidget()
+            keypad.key_toggled.connect(lambda key, active: self.key_pressed.emit(component.id, key, active))
+            layout.addWidget(keypad, 1)
+            layout.addStretch()
+            return
 
         pin_text = f"GPIO {component.pin}"
         if kind == "ultrasonic":
@@ -567,6 +756,8 @@ class ComponentCard(QFrame):
         device = board.gpio_devices[self.component.id]
         if kind == "seven_segment":
             self.screen.refresh(board.display_segments(self.component.id))
+        elif kind == "keypad":
+            return
         elif kind == "ir":
             self.state.setText(f"Last key  {device.last_key or '—'}")
         elif kind == "dht11":

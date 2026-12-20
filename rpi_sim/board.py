@@ -11,7 +11,7 @@ from pathlib import Path
 from rpi_sim_client import gpio
 from rpi_sim_client.pulses import PulseFrame
 
-from .gpio_devices import DHT11, Infrared, SevenSegment, Ultrasonic
+from .gpio_devices import DHT11, Infrared, Keypad, SevenSegment, Ultrasonic
 from .i2c import I2CBus
 from .i2c_devices import LCD1602, MPU6050
 
@@ -19,11 +19,13 @@ COMPONENT_NAMES = {
     "led": "LED", "button": "Push button", "pir": "PIR sensor",
     "buzzer": "Buzzer", "rgb": "RGB LED", "lcd": "LCD1602", "mpu6050": "MPU6050",
     "seven_segment": "4-digit 7-segment display", "dht11": "DHT11",
-    "ultrasonic": "Ultrasonic sensor", "ir": "Infrared receiver",
+    "ultrasonic": "Ultrasonic sensor", "ir": "Infrared receiver", "keypad": "4×4 keypad",
 }
 I2C_DEFAULTS = {"lcd": 0x27, "mpu6050": 0x68}
 I2C_ADDRESSES = {"lcd": (*range(0x20, 0x28), *range(0x38, 0x40)), "mpu6050": (0x68, 0x69)}
-GPIO_DEVICES = {"seven_segment": SevenSegment, "dht11": DHT11, "ultrasonic": Ultrasonic, "ir": Infrared}
+GPIO_DEVICES = {
+    "seven_segment": SevenSegment, "dht11": DHT11, "ultrasonic": Ultrasonic, "ir": Infrared, "keypad": Keypad,
+}
 
 
 @dataclass(frozen=True)
@@ -41,9 +43,11 @@ class Component:
     segment_pins: tuple | None = None
     digit_pins: tuple | None = None
     digit_active_low: bool | None = None
+    row_pins: tuple | None = None
+    column_pins: tuple | None = None
 
     def __post_init__(self):
-        for field in ("segment_pins", "digit_pins"):
+        for field in ("segment_pins", "digit_pins", "row_pins", "column_pins"):
             value = getattr(self, field)
             if isinstance(value, list):
                 object.__setattr__(self, field, tuple(value))
@@ -54,6 +58,8 @@ class Component:
             return ()
         if self.kind == "seven_segment":
             return (*self.segment_pins, *self.digit_pins)
+        if self.kind == "keypad":
+            return (*self.row_pins, *self.column_pins)
         if self.kind == "rgb":
             return self.pin, self.green_pin, self.blue_pin
         if self.kind == "ultrasonic":
@@ -213,6 +219,43 @@ class Board:
         self._emit_pulses(component.pin, pulses, 200)
         self.pin_changed(component.pin)
 
+    def press_key(self, component_id, key, active):
+        component = self.components[component_id]
+        levels = self._linked_levels(component.pins)
+        self.gpio_devices[component_id].press(key, active)
+        self._linked_updated(levels)
+
+    def _keypad_level(self, component, bcm):
+        # A pressed key joins its row line to its column line. Follow the joined lines to an output.
+        pins = component.pins
+        pressed = self.gpio_devices[component.id].pressed
+        joined, pending = {bcm}, [bcm]
+        while pending:
+            index = pins.index(pending.pop())
+            for row, column in pressed:
+                if index in (row, 4 + column):
+                    other = pins[4 + column] if index == row else pins[row]
+                    if other not in joined:
+                        joined.add(other)
+                        pending.append(other)
+        driven = {self.level(pin) for pin in joined if self.pins[pin].direction == gpio.OUT}
+        if driven:
+            return min(driven)  # Two outputs shorted together read LOW.
+        return gpio.HIGH if self.pins[bcm].pull == gpio.PUD_UP else gpio.LOW
+
+    def _linked_levels(self, pins, exclude=()):
+        # Keypad lines can follow another pin through a pressed key, so remember their levels before a change.
+        return {
+            bcm: self.level(bcm) for component in self.components.values()
+            if component.kind == "keypad" and not set(pins).isdisjoint(component.pins)
+            for bcm in component.pins if bcm not in exclude
+        }
+
+    def _linked_updated(self, levels):
+        for bcm, previous in levels.items():
+            if self.level(bcm) != previous:
+                self._pin_updated(bcm, previous, detect_edge=self.pins[bcm].direction == gpio.IN)
+
     def _pulse_source(self, component, bcm):
         if component and (
             component.kind in ("dht11", "ir") or (component.kind == "ultrasonic" and component.echo_pin == bcm)
@@ -281,6 +324,8 @@ class Board:
             if source is not None:
                 frame = self.pulse_frames.get(bcm)
                 return frame.level(self.clock_ns(), source.idle) if frame else source.idle
+            if component.kind == "keypad":
+                return self._keypad_level(component, bcm)
             active = self.input_active.get(component.id, False)
             if component.kind == "pir":
                 return gpio.HIGH if active else gpio.LOW
@@ -347,6 +392,7 @@ class Board:
             raise ValueError("Initial level must be GPIO.LOW or GPIO.HIGH on an output")
         sources = {}
         selected = self._channels(channels)
+        levels = self._linked_levels(selected, selected)
         channel_list = channels if isinstance(channels, list) else [channels]
         for channel, bcm in zip(channel_list, selected):
             pin = self.pins[bcm]
@@ -369,6 +415,7 @@ class Board:
                     if pulses := source.release(self.clock_ns()):
                         self._emit_pulses(bcm, pulses)
             self._notify_pin(bcm)
+        self._linked_updated(levels)
         return sources
 
     def input(self, channel):
@@ -385,6 +432,7 @@ class Board:
             raise ValueError("Supply a GPIO.LOW or GPIO.HIGH value for each channel")
         if any(self.pins[bcm].direction != gpio.OUT for bcm in pins):
             raise RuntimeError("Set up the GPIO channel as an output before writing to it")
+        levels = self._linked_levels(pins, pins)
         changed = set()
         for bcm, value in zip(pins, values):
             pin = self.pins[bcm]
@@ -395,6 +443,7 @@ class Board:
             self._drive_device(self.component_at(bcm), bcm, int(value))
         for bcm in changed:
             self._notify_pin(bcm)
+        self._linked_updated(levels)
 
     def gpio_function(self, channel):
         direction = self.pins[self._pin(channel)].direction
@@ -460,6 +509,7 @@ class Board:
             return False
         else:
             pins = self._channels(channels)
+        levels = self._linked_levels(pins, pins)
         cleaned = False
         for bcm in pins:
             self.edges.pop(bcm, None)
@@ -471,6 +521,7 @@ class Board:
                     self.gpio_devices[component.id].reset()
                 self._notify_pin(bcm)
                 cleaned = True
+        self._linked_updated(levels)
         return cleaned
 
     def add_event_detect(self, channel, edge, bouncetime, registration):
@@ -554,6 +605,13 @@ def validate_components(components):
                 raise ValueError("Digit polarity must be boolean")
         elif any(value is not None for value in (item.segment_pins, item.digit_pins, item.digit_active_low)):
             raise ValueError("Segment and digit assignments apply only to 7-segment displays")
+        if item.kind == "keypad":
+            if item.pin is not None or not isinstance(item.row_pins, tuple) or len(item.row_pins) != 4:
+                raise ValueError("Assign four row pins to the keypad")
+            if not isinstance(item.column_pins, tuple) or len(item.column_pins) != 4:
+                raise ValueError("Assign four column pins to the keypad")
+        elif item.row_pins is not None or item.column_pins is not None:
+            raise ValueError("Row and column assignments apply only to keypads")
         if item.kind in I2C_ADDRESSES:
             if item.pin is not None or type(item.bus) is not int or not 0 <= item.bus <= 255:
                 raise ValueError("Choose a bus number between 0 and 255 for the I²C component")

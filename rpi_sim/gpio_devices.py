@@ -5,6 +5,9 @@ from math import isfinite
 
 SEGMENT_PINS = (11, 4, 23, 8, 7, 10, 18, 25)
 DIGIT_PINS = (22, 27, 17, 24)
+KEYPAD_ROW_PINS = (25, 8, 7, 1)
+KEYPAD_COLUMN_PINS = (12, 16, 20, 21)
+KEYPAD_KEYS = ("123A", "456B", "789C", "*0#D")
 IR_KEYS = {
     "LEFT": 0x00FF22DD, "RIGHT": 0x00FFC23D, "UP": 0x00FF629D, "DOWN": 0x00FFA857,
     "OK": 0x00FF02FD, "1": 0x00FF6897, "2": 0x00FF9867, "3": 0x00FFB04F,
@@ -109,6 +112,19 @@ class Ultrasonic:
 
     def reset(self):
         self.high_since = None
+
+
+class Keypad:
+    def __init__(self):
+        self.pressed = set()  # (row, column) of each key held down
+
+    def press(self, key, active):
+        row = next(index for index, keys in enumerate(KEYPAD_KEYS) if key in keys)
+        position = (row, KEYPAD_KEYS[row].index(key))
+        if active:
+            self.pressed.add(position)
+        else:
+            self.pressed.discard(position)
 
 
 class Infrared:

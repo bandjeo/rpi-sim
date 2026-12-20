@@ -1,6 +1,6 @@
 # RPi Simulator
 
-Run Python GPIO and I²C exercises on a virtual Raspberry Pi board. Assign GPIO pins to lights, buzzers, displays, buttons, and sensors. Add LCD1602 displays and MPU6050 sensors by I²C bus and address.
+Run Python GPIO and I²C exercises on a virtual Raspberry Pi board. Assign GPIO pins to lights, buzzers, displays, buttons, keypads, and sensors. Add LCD1602 displays and MPU6050 sensors by I²C bus and address.
 
 ## Disclaimer
 
@@ -58,12 +58,15 @@ Choose **Layout → Open layout…** and open the example's JSON file. Then use 
 | [DHT11](examples/dht/DHT11.py) | [DHT11.json](examples/dht/DHT11.json) | Change temperature and humidity on the card, then watch the next reading on GPIO 17. |
 | [Ultrasonic distance](examples/uds.py) | [uds.json](examples/uds.json) | Set the distance or select **No echo** to test a timeout. Trigger uses GPIO 4 and Echo uses GPIO 17. |
 | [Infrared remote](examples/ir_receiver.py) | [ir_receiver.json](examples/ir_receiver.json) | Press a key on the remote card and see the decoded key in the script console. The receiver uses GPIO 17. |
+| [4×4 keypad](examples/keypad.py) | [keypad.json](examples/keypad.json) | Hold a key on the keypad card and see it in the script console. Rows R1–R4 use GPIO 25, 8, 7, and 1, and columns C1–C4 use GPIO 12, 16, 20, and 21. |
 
 Buzzers play through the system's default audio output. A digital HIGH plays a fixed tone, and short digital pulses are extended to a brief audible beep. PWM plays at the requested frequency when the duty cycle is between 0% and 100%. A 0% duty cycle is silent, and a 100% duty cycle behaves like a steady HIGH.
 
 RGB LEDs combine the digital or PWM brightness of their red, green, and blue channels and display the resulting hex color. Select active-low polarity for a common-anode RGB LED. Standard LEDs also show PWM brightness.
 
 The 4-digit display assigns eight segment lines (A–G and DP) and four digit select lines. Configure the two polarities separately. The clock example uses active-high segment lines and active-low digit select lines.
+
+The 4×4 keypad assigns four row lines (R1–R4) and four column lines (C1–C4). Holding a key joins its row line to its column line, so an input reads the level the other line drives and otherwise falls back to its pull resistor. Both common scans work: drive one row HIGH and read columns set up with `GPIO.PUD_DOWN`, or drive one row LOW and read columns set up with `GPIO.PUD_UP`. Edge callbacks fire on the input lines.
 
 DHT11, ultrasonic echo, and infrared waveforms can be sampled locally with `GPIO.input()`. Polling accuracy depends on how the desktop schedules Python. The bundled sensor examples use `GPIO.capture_pulses(pin, timeout=...)` when it is available to receive one complete frame as `(level, microseconds)` pairs. It returns `None` on timeout. The examples retain their polling paths for Raspberry Pi hardware.
 
@@ -75,13 +78,13 @@ Wiring Lab is a separate breadboard mode in its own window. It doesn't change th
 python -m rpi_sim.wiring
 ```
 
-The window shows a Raspberry Pi 4 with its 40-pin header next to a breadboard. Drag a part from the **Parts** list onto the breadboard, then drag from a header pin or hole to another one to add a jumper wire. Wires from 3V3 and 5V start red, and wires from GND start black. Drag a wire end to move it, and press <kbd>R</kbd> to rotate a selected part or <kbd>Delete</kbd> to remove it. Right-click a part or wire for its color, resistance, or I²C address. Click and hold a button's cap to press it, and click a PIR dome to trigger motion. Hover over any pin or hole to see its voltage and highlight everything on the same net.
+The window shows a Raspberry Pi 4 with its 40-pin header next to a breadboard. Drag a part from the **Parts** list onto the breadboard, then drag from a header pin or hole to another one to add a jumper wire. Wires from 3V3 and 5V start red, and wires from GND start black. Drag a wire end to move it, and press <kbd>R</kbd> to rotate a selected part or <kbd>Delete</kbd> to remove it. Right-click a part or wire for its color, resistance, or I²C address. Click and hold a button's cap or a keypad key to press it, and click a PIR dome to trigger motion. Hover over any pin or hole to see its voltage and highlight everything on the same net.
 
 The breadboard follows the usual layout. Holes a–e and f–j join in each numbered column, and the + and − rails run along the top and bottom edges. Legs that land between holes are marked orange and stay unconnected. Modules such as the LCD can stay off the breadboard and be wired leg by leg.
 
 Scripts use the same **Run** button and `RPi.GPIO` and `smbus` imports, but the result depends on the wiring. A DC solver models GPIO drive strength, internal pulls, the fixed I²C pull-ups, LED forward voltages, and resistors. PWM dims LEDs by duty cycle. **Circuit check** reports short circuits, LEDs without a series resistor, GPIOs over 16 mA, floating inputs, and voltages above 3.3 V on a GPIO. The LCD1602 joins I²C bus 1 only when GND, VCC, SDA (pin 3), and SCL (pin 5) are all connected.
 
-Available parts: resistors, single-color LEDs, RGB LEDs (common anode or cathode), push buttons, active and passive buzzers, a 4-digit 7-segment display, a PIR sensor, a DHT11, an HC-SR04 ultrasonic sensor, an IR receiver, an LCD1602 with an I²C backpack, and an MPU6050 (GY-521). Select a sensor to change its readings in **Selected part**. That panel also has the IR remote's keys and the MPU6050's acceleration and rotation.
+Available parts: resistors, single-color LEDs, RGB LEDs (common anode or cathode), push buttons, active and passive buzzers, a 4-digit 7-segment display, a PIR sensor, a DHT11, an HC-SR04 ultrasonic sensor, an IR receiver, a 4×4 membrane keypad, an LCD1602 with an I²C backpack, and an MPU6050 (GY-521). Select a sensor to change its readings in **Selected part**. That panel also has the IR remote's keys and the MPU6050's acceleration and rotation.
 
 Sensors and displays attach only when they're powered and their signal pins reach a GPIO, directly or through series resistors. The HC-SR04 needs 5 V, and its 5 V echo must reach the Pi through a voltage divider. An MPU6050 uses address 0x69 when AD0 is high. A passive buzzer sounds only on a PWM signal. Circuit check also flags 7-segment segment lines wired without a resistor.
 
@@ -93,6 +96,7 @@ Sensors and displays attach only when they're powered and their signal pins reac
 - The HC-SR04 runs on 5 V. Its echo reaches GPIO 17 through 330 Ω, with 470 Ω to GND.
 - The PIR sensor runs on 5 V. The DHT11 and IR receiver are three-pin modules with S, +, and − legs, powered from 3V3.
 - The LCD1602 and MPU6050 connect straight to the header with jumper wires.
+- The keypad's eight ribbon pins sit in row a, with R1–R4 and C1–C4 wired to the script's GPIOs.
 
 The bundled scripts keep their own GPIO numbers. The project autosaves, and **Project → Save…** exports it as a `.wiring.json` file. When both windows are open, only the first one accepts terminal and IDE scripts on port 8765. Scripts started with **Run** work in both.
 

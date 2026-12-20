@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QGraphicsView, QInputDialog, QMenu,
 )
 
+from ..gpio_devices import KEYPAD_KEYS
 from ..widgets import LCDDisplay, SevenSegmentDisplay
 from .circuit import (
     GROUND_PINS, LED_COLORS, POWER_PINS, RAIL_Y, ROW_Y, format_ohms, hole_label, hole_terminal, is_hole,
@@ -282,6 +283,7 @@ class PartItem(QGraphicsObject):
             "ultrasonic": lambda: (f"HC-SR04 · {props['distance']:g} cm · legs: VCC, TRIG, ECHO, GND · needs 5 V"
                                    "\nSelect it to change the distance"),
             "ir": lambda: "IR receiver module · legs: S (out), +, −\nSelect it to use the remote",
+            "keypad": lambda: "4×4 membrane keypad · legs: R1–R4, C1–C4 · click and hold a key to press it",
             "mpu6050": lambda: "MPU6050 (GY-521) · I²C 0x68, or 0x69 with AD0 high\nSelect it to change the motion",
             "pir": lambda: "PIR motion sensor · click the dome to trigger motion · legs: VCC, OUT, GND",
             "lcd": lambda: f"LCD1602 with I²C backpack at 0x{props['address']:02X} · pins: GND, VCC, SDA, SCL",
@@ -302,6 +304,7 @@ class PartItem(QGraphicsObject):
             "dht11": QRectF(-0.9 * G, -5.2 * G, 3.8 * G, 4.7 * G),
             "ultrasonic": QRectF(-6.9 * G, -8.4 * G, 17.8 * G, 7.9 * G),
             "ir": QRectF(-0.6 * G, -2.4 * G, 3.2 * G, 2.0 * G),
+            "keypad": QRectF(-1.2 * G, -11.6 * G, 9.4 * G, 11.1 * G),
             "mpu6050": QRectF(-0.7 * G, -6.2 * G, 8.4 * G, 5.7 * G),
         }[self.part.kind]
 
@@ -319,7 +322,16 @@ class PartItem(QGraphicsObject):
             path.addRoundedRect(self.body_rect(), 4, 4)
         return path
 
+    def _key_rect(self, row, column):
+        return QRectF((-0.8 + 2.25 * column) * G, (-11.1 + 2.25 * row) * G, 1.9 * G, 1.9 * G)
+
+    def _key_at(self, point):
+        return next(((row, column) for row in range(4) for column in range(4)
+                     if self._key_rect(row, column).contains(point)), None)
+
     def _cap_contains(self, point):
+        if self.part.kind == "keypad":
+            return self._key_at(point) is not None
         if self.part.kind == "button":
             return QPointF(point - QPointF(G, 1.5 * G)).manhattanLength() < 1.4 * G
         if self.part.kind == "pir":
@@ -330,7 +342,10 @@ class PartItem(QGraphicsObject):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self._cap_contains(event.pos()):
-            if self.part.kind == "button":
+            if self.part.kind == "keypad":
+                self._pressing = self._key_at(event.pos())
+                self.part.keys.add(self._pressing)
+            elif self.part.kind == "button":
                 self._pressing = True
                 self.part.pressed = True
             else:
@@ -346,8 +361,11 @@ class PartItem(QGraphicsObject):
 
     def mouseReleaseEvent(self, event):
         if self._pressing:
+            if self.part.kind == "keypad":
+                self.part.keys.discard(self._pressing)
+            else:
+                self.part.pressed = self._latched
             self._pressing = False
-            self.part.pressed = self._latched
             self.interacted.emit(self.part.id)
             self.update()
             event.accept()
@@ -572,6 +590,19 @@ class PartItem(QGraphicsObject):
     def _leg_labels(self, painter, y, names, color="#e8f5ec"):
         for index, name in enumerate(names):
             self._label(painter, QRectF(index * G - 9, y, 18, 8), name, color, 6)
+
+    def _paint_keypad(self, painter):
+        self._pcb(painter, "#1f2329", "#0b0d10")
+        for row, keys in enumerate(KEYPAD_KEYS):
+            for column, key in enumerate(keys):
+                pressed = (row, column) in self.part.keys
+                painter.setPen(QPen(QColor("#0b0d10"), 0.8))
+                painter.setBrush(QColor("#2f6fd6" if pressed else ("#e04b4b" if key in "ABCD" else "#d9dde3")))
+                rect = self._key_rect(row, column)
+                inset = 1.0 if pressed else 0.0
+                painter.drawRoundedRect(rect.adjusted(inset, inset, -inset, -inset), 3, 3)
+                self._label(painter, rect, key, "#ffffff" if pressed else "#1b1e23", 11, True)
+        self._leg_labels(painter, -1.2 * G, ("R1", "R2", "R3", "R4", "C1", "C2", "C3", "C4"), "#9aa3ad")
 
     def _paint_seven_segment(self, painter):
         self._pcb(painter, "#17191c", "#000000")

@@ -1,8 +1,10 @@
 import unittest
 from unittest.mock import patch
 
-from rpi_sim.board import Board, Component, validate_components
-from rpi_sim.gpio_devices import DIGIT_PINS, IR_KEYS, SEGMENT_PINS
+from rpi_sim.board import Board, Component, layout_json, parse_layout, validate_components
+from rpi_sim.gpio_devices import (
+    DIGIT_PINS, IR_KEYS, KEYPAD_COLUMN_PINS as COLUMNS, KEYPAD_KEYS, KEYPAD_ROW_PINS as ROWS, SEGMENT_PINS,
+)
 from rpi_sim_client import gpio
 from rpi_sim_client.pulses import PulseFrame, PulseInputs
 
@@ -109,6 +111,68 @@ class DeviceTests(unittest.TestCase):
             validate_components([display, Component("dht", "dht11", 17, "DHT11")])
         with self.assertRaises(ValueError):
             validate_components([Component("sonar", "ultrasonic", 17, "Sonar", echo_pin=17)])
+
+
+def scan(board, active, idle):
+    found = []
+    for row, row_pin in enumerate(ROWS):
+        board.output(row_pin, active)
+        found += [KEYPAD_KEYS[row][column] for column, pin in enumerate(COLUMNS) if board.input(pin) == active]
+        board.output(row_pin, idle)
+    return found
+
+
+class KeypadTests(unittest.TestCase):
+    def setUp(self):
+        self.edges = []
+        self.board = Board(lambda _pin: None, lambda *edge: self.edges.append(edge))
+        self.board.setmode(gpio.BCM)
+        self.board.replace_components([Component("keypad", "keypad", name="Keypad", row_pins=ROWS, column_pins=COLUMNS)])
+
+    def test_rows_high_with_pull_down_columns(self):
+        board = self.board
+        board.setup(list(ROWS), gpio.OUT, initial=gpio.LOW)
+        board.setup(list(COLUMNS), gpio.IN, gpio.PUD_DOWN)
+        self.assertEqual(scan(board, gpio.HIGH, gpio.LOW), [])
+        board.press_key("keypad", "6", True)
+        self.assertEqual(scan(board, gpio.HIGH, gpio.LOW), ["6"])
+        board.press_key("keypad", "6", False)
+        self.assertEqual(scan(board, gpio.HIGH, gpio.LOW), [])
+
+    def test_rows_low_with_pull_up_columns(self):
+        board = self.board
+        board.setup(list(ROWS), gpio.OUT, initial=gpio.HIGH)
+        board.setup(list(COLUMNS), gpio.IN, gpio.PUD_UP)
+        self.assertEqual(scan(board, gpio.LOW, gpio.HIGH), [])
+        board.press_key("keypad", "*", True)
+        self.assertEqual(scan(board, gpio.LOW, gpio.HIGH), ["*"])
+        board.press_key("keypad", "*", False)
+        self.assertEqual(scan(board, gpio.LOW, gpio.HIGH), [])
+
+    def test_column_edges_follow_the_scanned_row(self):
+        board = self.board
+        board.setup(list(ROWS), gpio.OUT, initial=gpio.LOW)
+        board.setup(list(COLUMNS), gpio.IN, gpio.PUD_DOWN)
+        board.add_event_detect(COLUMNS[1], gpio.BOTH, None, 3)
+        board.press_key("keypad", "5", True)
+        self.assertEqual(self.edges, [])
+        board.output(ROWS[1], gpio.HIGH)
+        self.assertEqual(board.input(COLUMNS[1]), gpio.HIGH)
+        board.output(ROWS[0], gpio.HIGH)
+        self.assertEqual(self.edges, [(COLUMNS[1], 3)])
+        board.press_key("keypad", "5", False)
+        board.press_key("keypad", "2", True)
+        self.assertEqual(self.edges, [(COLUMNS[1], 3)] * 3)
+
+    def test_keypad_layout(self):
+        keypad = self.board.components["keypad"]
+        self.assertEqual(parse_layout(layout_json([keypad])), [keypad])
+        with self.assertRaises(ValueError):
+            validate_components([keypad, Component("led", "led", ROWS[0], "LED")])
+        with self.assertRaises(ValueError):
+            validate_components([Component("led", "led", 18, "LED", row_pins=ROWS, column_pins=COLUMNS)])
+        with self.assertRaises(ValueError):
+            validate_components([Component("keypad", "keypad", name="Keypad", row_pins=ROWS[:3], column_pins=COLUMNS)])
 
 
 class CaptureTests(unittest.TestCase):

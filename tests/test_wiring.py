@@ -3,7 +3,7 @@ import unittest
 
 from rpi_sim.wiring.board import WiredBoard
 from rpi_sim.wiring.circuit import Circuit, Drive, example_circuit, hole_terminal
-from rpi_sim.wiring.examples import EXAMPLES, four_digit, passive_buzzer, rgb_led, ultrasonic
+from rpi_sim.wiring.examples import EXAMPLES, four_digit, keypad, passive_buzzer, rgb_led, ultrasonic
 from rpi_sim_client import gpio
 
 
@@ -96,6 +96,20 @@ class WiredBoardTests(unittest.TestCase):
         pir.active = True
         board.refresh()
         self.assertEqual(board.input(17), gpio.HIGH)
+
+    def test_keypad_key_joins_row_and_column(self):
+        board = WiredBoard(keypad(), lambda: None, lambda *edge: self.edges.append(edge))
+        board.setmode(gpio.BCM)
+        board.setup([25, 8, 7, 1], gpio.OUT, initial=gpio.LOW)
+        board.setup([12, 16, 20, 21], gpio.IN, pull=gpio.PUD_DOWN)
+        board.add_event_detect(20, gpio.RISING, None, 5)
+        next(iter(board.circuit.parts.values())).keys.add((2, 2))  # "9": R3 to C3
+        board.refresh()
+        self.assertEqual(board.input(20), gpio.LOW)
+        board.output(7, gpio.HIGH)
+        self.assertEqual([board.input(pin) for pin in (12, 16, 20, 21)], [0, 0, 1, 0])
+        self.assertEqual(self.edges, [(20, 5)])
+        self.assertEqual(board.state.warnings, [])
 
     def test_pwm_dims_led(self):
         board = self.board

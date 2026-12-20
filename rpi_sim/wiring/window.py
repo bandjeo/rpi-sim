@@ -42,7 +42,7 @@ PALETTE = (
     ("DHT11 temperature/humidity", "dht11", {}, "#3f86e8"),
     ("HC-SR04 ultrasonic", "ultrasonic", {}, "#c9ced4"),
     ("IR receiver", "ir", {}, "#c08cff"),
-    ("4×4 membrane keypad", "keypad", {}, "#d9dde3"),
+    ("4×4 membrane keypad", "keypad", {}, "#1f6fe0"),
     ("LCD1602 (I²C)", "lcd", {"address": 0x27}, "#1d4fb8"),
     ("MPU6050 gyro (I²C)", "mpu6050", {}, "#283593"),
 )

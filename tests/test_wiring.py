@@ -1,9 +1,15 @@
 import time
 import unittest
 
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QGraphicsView
+
+from rpi_sim.widgets import keypad_key_rect, keypad_panel
 from rpi_sim.wiring.board import WiredBoard
 from rpi_sim.wiring.circuit import Circuit, Drive, example_circuit, hole_terminal
 from rpi_sim.wiring.examples import EXAMPLES, four_digit, keypad, passive_buzzer, rgb_led, ultrasonic
+from rpi_sim.wiring.scene import G, KEYPAD_RIBBON, WiringScene
 from rpi_sim_client import gpio
 
 
@@ -133,6 +139,29 @@ class WiredBoardTests(unittest.TestCase):
         circuit.wires.pop(next(iter(circuit.wires)))
         board.refresh()
         self.assertNotIn((False, 0x27), board.i2c_buses[1].targets)
+
+
+class KeypadPartTests(unittest.TestCase):
+    def test_clicked_key_stays_pressed_while_held(self):
+        QApplication.instance() or QApplication([])
+        scene = WiringScene(keypad())
+        scene.rebuild()
+        item = next(iter(scene.part_items.values()))
+        interacted = []
+        scene.part_interacted.connect(interacted.append)
+        view = QGraphicsView(scene)
+        view.resize(400, 400)
+        view.show()
+        start = item.pos()
+        point = item.mapToScene(keypad_key_rect(keypad_panel(G, KEYPAD_RIBBON), 2, 2).center())  # "9"
+        view.centerOn(point)
+        position = view.mapFromScene(point)
+        QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+        self.assertEqual(item.part.keys, {(2, 2)})
+        QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=position)
+        self.assertEqual(item.part.keys, set())
+        self.assertEqual(interacted, [item.part.id] * 2)
+        self.assertEqual(item.pos(), start)
 
 
 class ExampleTests(unittest.TestCase):

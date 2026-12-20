@@ -12,14 +12,14 @@ from PySide6.QtWidgets import (
     QGraphicsView, QInputDialog, QMenu,
 )
 
-from ..gpio_devices import KEYPAD_KEYS
-from ..widgets import LCDDisplay, SevenSegmentDisplay
+from ..widgets import KEYPAD_RIBBON_MM, LCDDisplay, SevenSegmentDisplay, keypad_key_rect, keypad_panel, paint_keypad
 from .circuit import (
     GROUND_PINS, LED_COLORS, POWER_PINS, RAIL_Y, ROW_Y, format_ohms, hole_label, hole_terminal, is_hole,
     parse_hole, pin_description, pin_label, resistor_bands,
 )
 
 G = 16.0  # Pixels per 0.1" breadboard hole.
+KEYPAD_RIBBON = KEYPAD_RIBBON_MM / 2.54 * G
 MM = G / 2.54
 PI_ORIGIN = QPointF(96, 352)
 PART_MIME = "application/x-rpi-sim-part"
@@ -304,7 +304,7 @@ class PartItem(QGraphicsObject):
             "dht11": QRectF(-0.9 * G, -5.2 * G, 3.8 * G, 4.7 * G),
             "ultrasonic": QRectF(-6.9 * G, -8.4 * G, 17.8 * G, 7.9 * G),
             "ir": QRectF(-0.6 * G, -2.4 * G, 3.2 * G, 2.0 * G),
-            "keypad": QRectF(-1.2 * G, -11.6 * G, 9.4 * G, 11.1 * G),
+            "keypad": keypad_panel(G, KEYPAD_RIBBON).united(QRectF(-0.5 * G, -3 * G, 8 * G, 3 * G)),
             "mpu6050": QRectF(-0.7 * G, -6.2 * G, 8.4 * G, 5.7 * G),
         }[self.part.kind]
 
@@ -318,16 +318,18 @@ class PartItem(QGraphicsObject):
         path = QPainterPath()
         if self.part.kind in ("buzzer", "passive_buzzer"):
             path.addEllipse(self.body_rect())
+        elif self.part.kind == "keypad":
+            panel = keypad_panel(G, KEYPAD_RIBBON)
+            path.addRoundedRect(panel, 4, 4)
+            path.addRect(QRectF(-0.5 * G, panel.bottom(), 8 * G, -panel.bottom()))
         else:
             path.addRoundedRect(self.body_rect(), 4, 4)
         return path
 
-    def _key_rect(self, row, column):
-        return QRectF((-0.8 + 2.25 * column) * G, (-11.1 + 2.25 * row) * G, 1.9 * G, 1.9 * G)
-
     def _key_at(self, point):
+        panel = keypad_panel(G, KEYPAD_RIBBON)
         return next(((row, column) for row in range(4) for column in range(4)
-                     if self._key_rect(row, column).contains(point)), None)
+                     if keypad_key_rect(panel, row, column).contains(point)), None)
 
     def _cap_contains(self, point):
         if self.part.kind == "keypad":
@@ -592,17 +594,8 @@ class PartItem(QGraphicsObject):
             self._label(painter, QRectF(index * G - 9, y, 18, 8), name, color, 6)
 
     def _paint_keypad(self, painter):
-        self._pcb(painter, "#1f2329", "#0b0d10")
-        for row, keys in enumerate(KEYPAD_KEYS):
-            for column, key in enumerate(keys):
-                pressed = (row, column) in self.part.keys
-                painter.setPen(QPen(QColor("#0b0d10"), 0.8))
-                painter.setBrush(QColor("#2f6fd6" if pressed else ("#e04b4b" if key in "ABCD" else "#d9dde3")))
-                rect = self._key_rect(row, column)
-                inset = 1.0 if pressed else 0.0
-                painter.drawRoundedRect(rect.adjusted(inset, inset, -inset, -inset), 3, 3)
-                self._label(painter, rect, key, "#ffffff" if pressed else "#1b1e23", 11, True)
-        self._leg_labels(painter, -1.2 * G, ("R1", "R2", "R3", "R4", "C1", "C2", "C3", "C4"), "#9aa3ad")
+        paint_keypad(painter, G, KEYPAD_RIBBON, self.part.keys)
+        self._leg_labels(painter, -2.15 * G, ("R1", "R2", "R3", "R4", "C1", "C2", "C3", "C4"), "#e8eaed")
 
     def _paint_seven_segment(self, painter):
         self._pcb(painter, "#17191c", "#000000")

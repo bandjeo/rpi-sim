@@ -1,7 +1,7 @@
 """Controls for configuring and interacting with virtual components."""
 
 from PySide6.QtCore import QPointF, QRectF, QTimer, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF, QRadialGradient
+from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSpinBox, QToolButton, QVBoxLayout, QWidget,
@@ -388,6 +388,145 @@ class LCDDisplay(QWidget):
             painter.end()
 
 
+# A real 4×4 membrane keypad: a 69 × 77 mm panel and an 86 mm ribbon, connector included, with 2.54 mm pin pitch.
+KEYPAD_SIZE_MM = (69, 77)
+KEYPAD_RIBBON_MM = 86 - 3 * 2.54  # The connector and its pins take three pitches.
+
+
+def keypad_panel(pitch, ribbon):
+    """Key panel of a 4×4 membrane keypad whose eight ribbon pins end at x = 0…7 × pitch on y = 0."""
+    mm = pitch / 2.54
+    width, height = KEYPAD_SIZE_MM[0] * mm, KEYPAD_SIZE_MM[1] * mm
+    return QRectF(3.5 * pitch - width / 2, -3 * pitch - ribbon - height, width, height)
+
+
+def keypad_key_rect(panel, row, column):
+    mm = panel.width() / KEYPAD_SIZE_MM[0]
+    return QRectF(panel.left() + (7.25 + 14.5 * column) * mm, panel.top() + (11.4 + 14.5 * row) * mm, 11 * mm, 11 * mm)
+
+
+def paint_keypad(painter, pitch, ribbon, pressed=()):
+    panel = keypad_panel(pitch, ribbon)
+    mm = panel.width() / KEYPAD_SIZE_MM[0]
+    # A clear ribbon with eight traces, crimped into a black connector whose pins end on y = 0.
+    film = QRectF(-0.5 * pitch, panel.bottom() - 1.5 * mm, 8 * pitch, ribbon + 1.5 * mm)
+    painter.setPen(QPen(QColor("#c4c8ce"), 0.6))
+    painter.setBrush(QColor("#eef0f2"))
+    painter.drawRect(film)
+    painter.setPen(QPen(QColor("#d0d4da"), 0.28 * pitch))
+    for index in range(8):
+        painter.drawLine(QPointF(index * pitch, film.top()), QPointF(index * pitch, film.bottom()))
+    painter.setPen(QPen(QColor("#c9ced6"), 0.2 * pitch))
+    for index in range(8):
+        painter.drawLine(QPointF(index * pitch, -pitch), QPointF(index * pitch, 0))
+    painter.setPen(QPen(QColor("#000000"), 0.6))
+    painter.setBrush(QColor("#17181a"))
+    painter.drawRect(QRectF(-0.5 * pitch, -3 * pitch, 8 * pitch, 2.2 * pitch))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor("#2e3034"))
+    for index in range(8):
+        painter.drawRect(QRectF((index - 0.32) * pitch, -2.9 * pitch, 0.64 * pitch, 0.7 * pitch))
+    # The black panel with its printed white frame and the blue and red keys.
+    painter.setBrush(QColor("#121316"))
+    painter.drawRoundedRect(panel, 4 * mm, 4 * mm)
+    painter.setPen(QPen(QColor("#e8eaed"), 0.6 * mm))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawRoundedRect(panel.adjusted(2.5 * mm, 2.5 * mm, -2.5 * mm, -2.5 * mm), 2.5 * mm, 2.5 * mm)
+    font = QFont()
+    font.setPixelSize(max(1, round(6.2 * mm)))
+    painter.setFont(font)
+    for row, keys in enumerate(KEYPAD_KEYS):
+        for column, key in enumerate(keys):
+            down = (row, column) in pressed
+            color = QColor("#d62f2f" if key in "ABCD*#" else "#1f6fe0")
+            rect = keypad_key_rect(panel, row, column)
+            if down:
+                color = color.darker(145)
+                rect = rect.adjusted(0.5 * mm, 0.5 * mm, -0.5 * mm, -0.5 * mm)
+            gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+            gradient.setColorAt(0, color.lighter(120))
+            gradient.setColorAt(1, color)
+            painter.setPen(QPen(QColor(255, 255, 255, 150 if down else 200), 0.4 * mm))
+            painter.setBrush(QBrush(gradient))
+            painter.drawRoundedRect(rect, 1.4 * mm, 1.4 * mm)
+            painter.setPen(QColor("#ffffff"))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, key)
+
+
+class KeypadWidget(QWidget):
+    key_toggled = Signal(str, bool)
+    RIBBON = 5  # Pitches; the card shortens the ribbon to fit.
+
+    def __init__(self):
+        super().__init__()
+        self.pressed = set()
+        self.held = None
+        self.setMinimumSize(120, 176)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName("4×4 keypad")
+        self.setToolTip("Click and hold a key to press it, or type it on the keyboard")
+
+    def sizeHint(self):
+        return self.minimumSize() * 1.25
+
+    def _geometry(self):
+        width, height = KEYPAD_SIZE_MM[0], KEYPAD_SIZE_MM[1] + (self.RIBBON + 3) * 2.54
+        mm = min((self.width() - 4) / width, (self.height() - 4) / height)
+        pitch = 2.54 * mm
+        origin = QPointF(self.width() / 2 - 3.5 * pitch, (self.height() + height * mm) / 2)
+        return pitch, origin
+
+    def _set(self, key, active):
+        row = next(index for index, keys in enumerate(KEYPAD_KEYS) if key in keys)
+        position = (row, KEYPAD_KEYS[row].index(key))
+        if active:
+            self.pressed.add(position)
+        else:
+            self.pressed.discard(position)
+        self.update()
+        self.key_toggled.emit(key, active)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            pitch, origin = self._geometry()
+            painter.translate(origin)
+            paint_keypad(painter, pitch, self.RIBBON * pitch, self.pressed)
+        finally:
+            painter.end()
+
+    def mousePressEvent(self, event):
+        pitch, origin = self._geometry()
+        panel = keypad_panel(pitch, self.RIBBON * pitch)
+        point = event.position() - origin
+        self.held = next((KEYPAD_KEYS[row][column] for row in range(4) for column in range(4)
+                          if keypad_key_rect(panel, row, column).contains(point)), None)
+        if event.button() == Qt.MouseButton.LeftButton and self.held:
+            self._set(self.held, True)
+
+    def mouseReleaseEvent(self, _event):
+        if self.held:
+            self._set(self.held, False)
+            self.held = None
+
+    def keyPressEvent(self, event):
+        key = event.text().upper()
+        if key and key in "".join(KEYPAD_KEYS):
+            if not event.isAutoRepeat():
+                self._set(key, True)
+        else:
+            super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event):
+        key = event.text().upper()
+        if key and key in "".join(KEYPAD_KEYS):
+            if not event.isAutoRepeat():
+                self._set(key, False)
+        else:
+            super().keyReleaseEvent(event)
+
+
 class SevenSegmentDisplay(QWidget):
     # A–G, followed by the decimal point.
     SHAPES = tuple(QPolygonF([QPointF(x, y) for x, y in points]) for points in (
@@ -540,17 +679,9 @@ class ComponentCard(QFrame):
             pins.setWordWrap(True)
             pins.setToolTip("BCM GPIO assignments")
             layout.addWidget(pins)
-            grid = QGridLayout()
-            grid.setSpacing(4)
-            for row, keys in enumerate(KEYPAD_KEYS):
-                for column, key in enumerate(keys):
-                    button = QPushButton(key)
-                    button.setAccessibleName(f"Key {key}")
-                    button.setToolTip("Hold to press")
-                    button.pressed.connect(lambda name=key: self.key_pressed.emit(component.id, name, True))
-                    button.released.connect(lambda name=key: self.key_pressed.emit(component.id, name, False))
-                    grid.addWidget(button, row, column)
-            layout.addLayout(grid)
+            keypad = KeypadWidget()
+            keypad.key_toggled.connect(lambda key, active: self.key_pressed.emit(component.id, key, active))
+            layout.addWidget(keypad, 1)
             layout.addStretch()
             return
 

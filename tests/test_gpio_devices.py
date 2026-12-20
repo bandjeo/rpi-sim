@@ -1,10 +1,16 @@
 import unittest
 from unittest.mock import patch
 
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
 from rpi_sim.board import Board, Component, layout_json, parse_layout, validate_components
 from rpi_sim.gpio_devices import (
     DIGIT_PINS, IR_KEYS, KEYPAD_COLUMN_PINS as COLUMNS, KEYPAD_KEYS, KEYPAD_ROW_PINS as ROWS, SEGMENT_PINS,
 )
+from rpi_sim.widgets import KeypadWidget, keypad_key_rect, keypad_panel
 from rpi_sim_client import gpio
 from rpi_sim_client.pulses import PulseFrame, PulseInputs
 
@@ -173,6 +179,36 @@ class KeypadTests(unittest.TestCase):
             validate_components([Component("led", "led", 18, "LED", row_pins=ROWS, column_pins=COLUMNS)])
         with self.assertRaises(ValueError):
             validate_components([Component("keypad", "keypad", name="Keypad", row_pins=ROWS[:3], column_pins=COLUMNS)])
+
+
+class KeypadWidgetTests(unittest.TestCase):
+    def setUp(self):
+        self.app = QApplication.instance() or QApplication([])
+        self.keypad = KeypadWidget()
+        self.keypad.resize(150, 220)
+        self.toggled = []
+        self.keypad.key_toggled.connect(lambda key, active: self.toggled.append((key, active)))
+
+    def test_mouse_holds_each_key(self):
+        pitch, origin = self.keypad._geometry()
+        panel = keypad_panel(pitch, self.keypad.RIBBON * pitch)
+        for row, keys in enumerate(KEYPAD_KEYS):
+            for column, key in enumerate(keys):
+                position = (keypad_key_rect(panel, row, column).center() + origin).toPoint()
+                QTest.mousePress(self.keypad, Qt.MouseButton.LeftButton, pos=position)
+                self.assertEqual(self.keypad.pressed, {(row, column)})
+                QTest.mouseRelease(self.keypad, Qt.MouseButton.LeftButton, pos=position)
+                self.assertEqual(self.keypad.pressed, set())
+        self.assertEqual(self.toggled, [(key, active) for key in "".join(KEYPAD_KEYS) for active in (True, False)])
+        beside_keys = (panel.topLeft() + QPointF(pitch, pitch) + origin).toPoint()
+        QTest.mouseClick(self.keypad, Qt.MouseButton.LeftButton, pos=beside_keys)
+        self.assertEqual(len(self.toggled), 32)
+
+    def test_typed_keys_press_and_release(self):
+        for text, key in (("b", Qt.Key.Key_B), ("#", Qt.Key.Key_NumberSign), ("x", Qt.Key.Key_X)):
+            self.app.sendEvent(self.keypad, QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier, text))
+            self.app.sendEvent(self.keypad, QKeyEvent(QEvent.Type.KeyRelease, key, Qt.KeyboardModifier.NoModifier, text))
+        self.assertEqual(self.toggled, [("B", True), ("B", False), ("#", True), ("#", False)])
 
 
 class CaptureTests(unittest.TestCase):
